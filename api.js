@@ -82,7 +82,7 @@ var GM = (function () {
             colorBg: 'bg-orange-600', isCertified: !!s.isCertified, isGoldenCertified: false,
             globalRating: s.rating, reviewsCount: s.reviewsCount, critDelivery: s.critDelivery, critQuality: s.critQuality, critBehavior: s.critBehavior,
             phone: s.phone, ownerPhone: s.phone, sixStarPoints: s.isCertified ? 1000 : 0, address: s.address || '', description: s.description || '',
-            subscribers: [], isMyShop: !!mine,
+            subscribers: [], subscriberCount: s.subscriberCount || 0, isMyShop: !!mine,
             products: (s.products || []).map(function (p) {
                 return { serverId: p.id, name: p.name, price: p.price, stock: p.stock, category: p.category || s.category,
                     image: p.images[0] || '', images: p.images, rating: '0', reviews: '0', desc: p.description || '',
@@ -311,11 +311,15 @@ var GM = (function () {
         var payload = { body: body }; if (buyerId) payload.buyerId = buyerId;
         return req('POST', '/api/chat/' + shopId, payload);
     }
+    function followShop(shopId) { return req('POST', '/api/shops/' + shopId + '/follow', {}); }
+    function unfollowShop(shopId) { return req('DELETE', '/api/shops/' + shopId + '/follow'); }
+    function shopFollowers(shopId) { return req('GET', '/api/shops/' + shopId + '/followers').then(function (d) { return d.followers || []; }); }
 
     return { init: init, req: req, token: token, loggedIn: loggedIn, register: register, login: login, logout: logout,
         forgotPassword: forgotPassword, resetPassword: resetPassword,
         adoptShop: adoptShop, createShop: createShop, loadCatalog: loadCatalog, scheduleSync: scheduleSync, syncNow: syncNow,
         removeProduct: removeProduct, pay: pay, shrinkImage: shrinkImage, config: function () { return cfg; }, online: function () { return online; },
         syncOrders: syncOrders, createOrder: createOrder, orderAction: orderAction,
-        chatThreads: chatThreads, chatMessages: chatMessages, sendChatMessage: sendChatMessage };
+        chatThreads: chatThreads, chatMessages: chatMessages, sendChatMessage: sendChatMessage,
+        followShop: followShop, unfollowShop: unfollowShop, shopFollowers: shopFollowers };
 })();

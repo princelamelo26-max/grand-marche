@@ -658,6 +658,7 @@ function renderProductCard(shopIndex, productIndex, product, shop) {
     var h = '<div onclick="openProductFromSearch(' + shopIndex + ',' + productIndex + ')" class="bg-white rounded-xl overflow-hidden border cursor-pointer relative">';
     h += badge;
     h += '<img src="' + img + '" class="w-full h-32 object-cover">';
+    if (shop && shop.isGoldenCertified) h += '<span class="gm-golden-crown" aria-label="Boutique Golden Certif" title="Golden Certif">👑</span>';
     h += '<div class="p-3"><h4 class="font-bold text-gray-800 text-sm truncate">' + escapeHtml(product.name) + '</h4>';
     h += '<p class="text-orange-500 font-bold text-sm mt-1">' + product.price.toLocaleString('fr-FR') + ' FCFA</p>';
     h += '<p class="text-[10px] text-gray-400 truncate mt-0.5">' + escapeHtml(shop.name) + renderShopBadge(shop) + '</p></div></div>';
@@ -1994,47 +1995,25 @@ function isFollowing(shopIdx) {
 }
 
 function toggleFollow() {
-    // 🔒 Réservé aux acheteurs
-    if (!hasBuyerAccount || !userPhone) {
-        toast('Seuls les acheteurs peuvent s\'abonner à une boutique.', 'warn', 4000);
-        return;
-    }
-    var i = currentShopIndex;
-    var s = shopsCatalog[i];
-    if (!s) return;
-
-    if (!s.subscribers) s.subscribers = [];
-    var myPhone = String(userPhone).replace(/\s/g, '');
-
-    if (isFollowing(i)) {
-        for (var j = 0; j < s.subscribers.length; j++) {
-            var sp = String(s.subscribers[j].phone || '').replace(/\s/g, '');
-            if (sp === myPhone) { s.subscribers.splice(j, 1); break; }
+    if (!hasBuyerAccount || !userPhone) { toast('Connectez-vous avec un compte acheteur pour suivre une boutique.', 'warn', 4000); return; }
+    var i = currentShopIndex, shop = shopsCatalog[i];
+    if (!shop || !shop.serverId) { toast('Boutique indisponible. Actualisez le catalogue.', 'error'); return; }
+    var action = isFollowing(i) ? GM.unfollowShop(shop.serverId) : GM.followShop(shop.serverId);
+    action.then(function (result) {
+        if (!shop.subscribers) shop.subscribers = [];
+        var phone = String(userPhone).replace(/\s/g, '');
+        if (result.following) {
+            if (!shop.subscribers.some(function (x) { return String(x.phone || '').replace(/\s/g, '') === phone; })) shop.subscribers.push({name:userName || 'Client', phone:phone, date:formatDate()});
+            if (followedShops.indexOf(i) < 0) followedShops.push(i);
+            toast('Vous suivez ' + shop.name + ' ✓', 'success');
+        } else {
+            shop.subscribers = shop.subscribers.filter(function (x) { return String(x.phone || '').replace(/\s/g, '') !== phone; });
+            followedShops = followedShops.filter(function (x) { return x !== i; });
+            toast('Vous ne suivez plus ' + shop.name, 'info');
         }
-        for (var k = 0; k < followedShops.length; k++) {
-            if (followedShops[k] === i) { followedShops.splice(k, 1); break; }
-        }
-        _stateDirty = true;
-        haptic(15);
-        toast('Vous ne suivez plus ' + s.name, 'info');
-    } else {
-        s.subscribers.push({ name: userName || 'Client', phone: myPhone, date: formatDate() });
-        if (followedShops.indexOf(i) < 0) followedShops.push(i);
-        _stateDirty = true;
-        haptic([20, 40, 20]);
-        toast('Vous suivez ' + s.name + ' ✓', 'success');
-        // Notifier le vendeur — sauf si c'est notre propre boutique
-        if (s.ownerPhone && String(s.ownerPhone).replace(/\s/g,'') !== myPhone) {
-            addNotification('seller', 'Nouvel abonné',
-                (userName || 'Un client') + ' suit désormais votre boutique', 'success');
-        }
-    }
-    if (myShop) syncMyShopToCatalog();
-    updateFollowBtn();
-    updateProductFollowBtn();
-    updateShopSubscribersCount();
-    applyShopToDashboard();
-    renderSubscriptions();
+        shop.subscriberCount = result.subscriberCount;
+        updateFollowBtn(); updateProductFollowBtn(); updateShopSubscribersCount(); renderSubscriptions();
+    }).catch(function (e) { toast(e.message || 'Impossible de mettre à jour l’abonnement.', 'error', 5000); });
 }
 
 function toggleFollowFromProduct() {
@@ -2108,7 +2087,7 @@ function updateShopSubscribersCount() {
     var s = shopsCatalog[currentShopIndex];
     var el = document.getElementById('profile-subscribers-count');
     if (!s || !el) return;
-    var n = (s.subscribers || []).length;
+    var n = Number.isFinite(Number(s.subscriberCount)) ? Number(s.subscriberCount) : (s.subscribers || []).length;
     el.textContent = n + ' Abonné' + (n > 1 ? 's' : '');
 }
 
@@ -2118,6 +2097,15 @@ function openSellerSubscribers() {
     var idx = findMyCatalogIndex();
     var s = idx >= 0 ? shopsCatalog[idx] : null;
     var subs = (s && s.subscribers) ? s.subscribers : [];
+    if (s && s.serverId && GM.loggedIn() && !s._followersLoadedOnce) {
+        s._followersLoadedOnce = true;
+        GM.shopFollowers(s.serverId).then(function (rows) {
+            s.subscribers = rows.map(function (r) { return { name:r.name, phone:r.phone, date:new Date(r.createdAt).toLocaleDateString('fr-FR') }; });
+            s.subscriberCount = rows.length; openSellerSubscribers();
+        }).catch(function (e) { toast(e.message || 'Impossible de charger les abonnés.', 'error'); });
+        if (!s._followersLoadedOnce) { s._followersLoadedOnce = true; showScreen('seller-subscribers-screen'); }
+        return;
+    }
     var totalEl = document.getElementById('subscribers-total');
     if (totalEl) totalEl.textContent = subs.length;
     var list = document.getElementById('subscribers-list');
@@ -2968,8 +2956,16 @@ function _placeNextGroup(groupList, idx) {
     var g = groupList[idx];
     var shop = shopsCatalog[g.shopIndex];
     if (!shop || !shop.serverId) { hideLoading(); toast('Boutique indisponible, réessayez.', 'error', 5000); return; }
-    var items = g.items.map(function (it) { return { productId: it.serverId, qty: it.qty }; });
-    if (items.some(function (x) { return !x.productId; })) { hideLoading(); toast('Un produit n\'est plus disponible, actualisez le catalogue.', 'error', 5000); return; }
+    var items = g.items.map(function (it) {
+        var productId = it.serverId;
+        if (!productId && shop && shop.products) {
+            var match = shop.products.find(function (p) { return p.name === it.name && Number(p.price) === Number(it.priceNum || parseInt(String(it.price).replace(/[^0-9]/g, '')) || 0); });
+            if (!match) match = shop.products.find(function (p) { return p.name === it.name; });
+            if (match) productId = match.serverId;
+        }
+        return { productId: productId, qty: it.qty };
+    });
+    if (items.some(function (x) { return !x.productId; })) { hideLoading(); toast('Ce produit a été retiré du catalogue ou son identifiant est manquant. Actualisez le catalogue puis réessayez.', 'error', 5000); return; }
     var addrEl = document.getElementById('checkout-address');
     var addr = addrEl ? addrEl.value.trim() : '';
     if (selectedDelivery === 'home' && addr.length < 3) { hideLoading(); toast('Indiquez une adresse pour la livraison à domicile.', 'error', 5000); return; }
@@ -3974,7 +3970,7 @@ function _loadAndRenderChatMessages() {
         var cv = _findConv(currentChatShopId, currentChatBuyerId);
         if (cv) {
             cv.messages = msgs.map(function (m) {
-                var mine = m.senderId === userId;
+                var mine = String(m.senderId) === String(userId);
                 return { fromRole: mine ? (isSeller ? 'seller' : 'buyer') : (isSeller ? 'buyer' : 'seller'), text: m.body, time: _chatTime(m.createdAt), at: m.createdAt };
             });
             if (isSeller) cv.unreadSeller = 0; else cv.unreadBuyer = 0;
@@ -4688,11 +4684,13 @@ var BUYER_TROPHIES = [
     {id:'sponsor',name:'Parrain',desc:'Faire inscrire 10 utilisateurs grâce à votre invitation',target:10,stat:'referrals',tier:'gold',icon:'users'},
     {id:'super_sponsor',name:'Super parrain',desc:'Faire inscrire 25 utilisateurs grâce à votre invitation',target:25,stat:'referrals',tier:'platinum',icon:'users'},
     {id:'ambassador',name:'Ambassadeur',desc:'Faire inscrire 50 utilisateurs grâce à votre invitation',target:50,stat:'referrals',tier:'diamond',icon:'crown'},
-    {id:'active',name:'Membre actif',desc:'Être actif pendant 4 semaines différentes',target:4,stat:'activeWeeks',tier:'silver',icon:'bolt'}
+    {id:'active',name:'Membre actif',desc:'Être actif pendant 7 jours différents',target:7,stat:'activeDays',tier:'gold',icon:'bolt'},
+    {id:'king_clients',name:'Roi des clients',desc:'Terminer 10 000 commandes validées',target:10000,stat:'orders',tier:'ruby',icon:'gem'}
 ];
-var buyerTrophyStats = {account:0,orders:0,productsViewed:0,favorites:0,reviews:0,referrals:0,activeWeeks:0};
+var buyerTrophyStats = {account:0,orders:0,productsViewed:0,favorites:0,reviews:0,referrals:0,activeWeeks:0,activeDays:0};
 var buyerTrophyUnlocked = {};
 var buyerTrophyWeeks = {};
+var buyerTrophyDays = {};
 var buyerTrophyViewedProducts = {};
 
 function buyerCompletedOrdersCount(){
@@ -4712,6 +4710,7 @@ function getBuyerTrophyStats(){
     buyerTrophyStats.reviews = buyerReviewedOrdersCount();
     buyerTrophyStats.referrals = buyerReferrals.length;
     buyerTrophyStats.activeWeeks = Object.keys(buyerTrophyWeeks||{}).length;
+    buyerTrophyStats.activeDays = Object.keys(buyerTrophyDays||{}).length;
     return buyerTrophyStats;
 }
 
@@ -4742,7 +4741,8 @@ function trophySvg(trophyId, tier, locked) {
         silver:   { light:'#f3f5f8', main:'#aab4c0', dark:'#5e6772' },
         gold:     { light:'#fde896', main:'#e0a829', dark:'#8a5f0a' },
         platinum: { light:'#eaf2ff', main:'#9db3d6', dark:'#45597a' },
-        diamond:  { light:'#c9f6ff', main:'#3fbcdb', dark:'#0d6e88' }
+        diamond:  { light:'#c9f6ff', main:'#3fbcdb', dark:'#0d6e88' },
+        ruby:     { light:'#ffb0b8', main:'#d71935', dark:'#690016' }
     };
     // Chaque palier a son propre jeu de couleurs d'accent, dérivé de SA matière :
     // les icônes d'un trophée bronze restent dans les tons cuivre, un diamant reste dans les tons bleu glacé, etc.
@@ -4751,7 +4751,8 @@ function trophySvg(trophyId, tier, locked) {
         silver:   { pop:'#cbd3da', popD:'#48525c', soft:'#eef1f4' },
         gold:     { pop:'#f5c518', popD:'#8a5f0a', soft:'#fde896' },
         platinum: { pop:'#bcd0ea', popD:'#3e5570', soft:'#eaf2ff' },
-        diamond:  { pop:'#5fd4ee', popD:'#0b6a86', soft:'#c9f6ff' }
+        diamond:  { pop:'#5fd4ee', popD:'#0b6a86', soft:'#c9f6ff' },
+        ruby:     { pop:'#ff5368', popD:'#780018', soft:'#ffd1d6' }
     };
     var c = P[tier] || P.gold, a = A[tier] || A.gold;
     if (locked) { c = { light:'#eef1f4', main:'#c3c9d0', dark:'#777f88' }; a = { pop:'#aeb4bb', popD:'#6a7078', soft:'#dde1e5' }; }
@@ -4777,7 +4778,8 @@ function trophySvg(trophyId, tier, locked) {
         sponsor:       '<path d="M32,4 L54,15 V37 C54,54 44,64 32,70 C20,64 10,54 10,37 V15 Z" fill="' + GRAD + '" stroke="' + c.dark + '" stroke-width="2.4" stroke-linejoin="round"/>',
         super_sponsor: '<path d="M32,3 L58,19 V49 L32,65 L6,49 V19 Z" fill="' + GRAD + '" stroke="' + c.dark + '" stroke-width="2.4" stroke-linejoin="round"/>',
         ambassador:    '<path d="M8,30 L20,10 L32,26 L44,10 L56,30 L50,62 L14,62 Z" fill="' + GRAD + '" stroke="' + c.dark + '" stroke-width="2.4" stroke-linejoin="round"/>',
-        active:        '<path d="M34,2 L10,38 H26 L22,70 L54,30 H36 Z" fill="' + GRAD + '" stroke="' + c.dark + '" stroke-width="2.4" stroke-linejoin="round"/>'
+        active:        '<path d="M34,2 L10,38 H26 L22,70 L54,30 H36 Z" fill="' + GRAD + '" stroke="' + c.dark + '" stroke-width="2.4" stroke-linejoin="round"/>',
+        king_clients:  '<path d="M32,3 L59,25 L32,72 L5,25 Z" fill="' + GRAD + '" stroke="' + c.dark + '" stroke-width="2.8" stroke-linejoin="round"/><path d="M5,25 L59,25 M18,13 L32,25 L46,13 M18,13 L32,72 L46,13" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.55"/>'
     };
     var outer = shapes[trophyId] || shapes.loyal;
     var glyph = trophyGlyph(trophyId, IC, locked);
@@ -4849,6 +4851,10 @@ function trophyGlyph(id, IC, locked) {
                 '<path d="' + ts + '" fill="' + W + '" stroke="' + DARK + '" stroke-width="0.9"/>' +
                 '<circle cx="-17" cy="-10" r="3" fill="' + POP + '"/><circle cx="17" cy="-10" r="3" fill="' + POP + '"/>';
         }
+        case 'king_clients':
+            return '<path d="M-26,-8 L-12,-20 L0,-8 L12,-20 L26,-8 L18,22 L-18,22 Z" fill="' + SOFT + '" stroke="' + DARK + '" stroke-width="2" stroke-linejoin="round"/>' +
+                '<path d="M-12,-20 L0,-8 L12,-20 L8,5 L-8,5 Z" fill="' + POP + '" stroke="' + POPD + '" stroke-width="1.5"/>' +
+                '<path d="M-18,22 L0,5 L18,22 M-12,-20 L-8,5 M12,-20 L8,5" fill="none" stroke="' + W + '" stroke-width="1.5" opacity="0.8"/>';
         case 'active':
             return '<path d="M5,-24 L-14,2 L-3,2 L-6,24 L15,-6 L3,-6 Z" fill="' + SOFT + '" stroke="' + DARK + '" stroke-width="2" stroke-linejoin="round"/>';
         default: {
@@ -4859,8 +4865,11 @@ function trophyGlyph(id, IC, locked) {
 }
 
 function updateBuyerTrophyActivity(){
-    var d=new Date(), key=d.getFullYear()+'-W'+Math.ceil((((d-new Date(d.getFullYear(),0,1))/86400000)+new Date(d.getFullYear(),0,1).getDay()+1)/7);
-    buyerTrophyWeeks[key]=true;
+    var d=new Date();
+    var key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    buyerTrophyDays[key]=true;
+    var weekKey=d.getFullYear()+'-W'+Math.ceil((((d-new Date(d.getFullYear(),0,1))/86400000)+new Date(d.getFullYear(),0,1).getDay()+1)/7);
+    buyerTrophyWeeks[weekKey]=true;
 }
 function renderBuyerTrophies(){
     getBuyerTrophyStats();
@@ -4869,7 +4878,7 @@ function renderBuyerTrophies(){
     BUYER_TROPHIES.forEach(function(t){
         var value=Math.min(t.target,buyerTrophyStats[t.stat]||0), done=value>=t.target;
         if(done){unlocked++;buyerTrophyUnlocked[t.id]=true;}
-        var pct=Math.round((value/t.target)*100), tierLabel=t.tier==='diamond'?'Diamant':t.tier==='platinum'?'Platine':t.tier==='gold'?'Or':t.tier==='silver'?'Argent':'Bronze';
+        var pct=Math.round((value/t.target)*100), tierLabel=t.tier==='ruby'?'Diamant rouge':t.tier==='diamond'?'Diamant':t.tier==='platinum'?'Platine':t.tier==='gold'?'Or':t.tier==='silver'?'Argent':'Bronze';
         html+='<div class="trophy-card '+(done?'unlocked':'locked')+'"><div class="trophy-medal">'+trophySvg(t.id,t.tier,!done)+'</div><div class="flex-1 min-w-0"><div class="flex items-start justify-between gap-2"><div><h3 class="font-extrabold text-gray-800 text-sm">'+t.name+'</h3><p class="text-[11px] text-gray-500 mt-0.5 leading-snug">'+t.desc+'</p></div><span class="trophy-badge '+(done?'done':'lock')+'">'+(done?'Débloqué':tierLabel)+'</span></div><div class="mt-3"><div class="flex justify-between text-[10px] text-gray-500 mb-1"><span>Progression</span><strong>'+value+' / '+t.target+'</strong></div><div class="trophy-progress"><div style="width:'+pct+'%"></div></div></div></div></div>';
     });
     grid.innerHTML=html;
@@ -4880,7 +4889,7 @@ function renderBuyerTrophies(){
 }
 function openBuyerTrophies(){ updateBuyerTrophyActivity(); saveState(); showScreen('buyer-trophies-screen'); renderBuyerTrophies(); }
 function refreshBuyerTrophies(){ updateBuyerTrophyActivity(); renderBuyerTrophies(); saveState(); }
-function loadBuyerTrophyState(s){ if(s && s.buyerTrophyWeeks) buyerTrophyWeeks=s.buyerTrophyWeeks; if(s && s.buyerTrophyUnlocked) buyerTrophyUnlocked=s.buyerTrophyUnlocked; if(s && s.buyerTrophyViewedProducts) buyerTrophyViewedProducts=s.buyerTrophyViewedProducts; }
+function loadBuyerTrophyState(s){ if(s && s.buyerTrophyWeeks) buyerTrophyWeeks=s.buyerTrophyWeeks; if(s && s.buyerTrophyDays) buyerTrophyDays=s.buyerTrophyDays; if(s && s.buyerTrophyUnlocked) buyerTrophyUnlocked=s.buyerTrophyUnlocked; if(s && s.buyerTrophyViewedProducts) buyerTrophyViewedProducts=s.buyerTrophyViewedProducts; }
 
 /* =========================================================
    PERSISTANCE
@@ -4901,7 +4910,7 @@ function buildStateObject() {
         notifications: notifications, searchHistory: searchHistory,
         recentlyViewed: recentlyViewed,
         buyerWallet: buyerWallet,
-        buyerTrophyWeeks: buyerTrophyWeeks, buyerTrophyUnlocked: buyerTrophyUnlocked, buyerTrophyViewedProducts: buyerTrophyViewedProducts
+        buyerTrophyWeeks: buyerTrophyWeeks, buyerTrophyDays: buyerTrophyDays, buyerTrophyUnlocked: buyerTrophyUnlocked, buyerTrophyViewedProducts: buyerTrophyViewedProducts
     };
 }
 function saveState() {

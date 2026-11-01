@@ -947,3 +947,22 @@ body.dark-body {
 /* ---- Badges de certification ---- */
 .dark .shop-badge-blue { background: linear-gradient(135deg, #60A5FA 0%, #1D4ED8 100%); }
 .dark .shop-badge-gold { background: radial-gradient(circle at 30% 30%, #FDE68A 0%, #F59E0B 45%, #B45309 100%); }
+
+/* Badge couronne réservé aux boutiques Golden Certif */
+.gm-golden-crown {
+    position: absolute;
+    top: 7px;
+    left: 7px;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: rgba(12, 18, 30, .82);
+    border: 1px solid #f5c518;
+    box-shadow: 0 2px 8px rgba(0,0,0,.35), 0 0 8px rgba(245,197,24,.35);
+    font-size: 18px;
+    line-height: 1;
+}

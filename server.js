@@ -231,6 +231,9 @@ async function createApp(cfg, injectedProvider) {
   route('GET', '/api/chat', { auth: true }, async ({ user }) => ({ threads: await core.threads(user) }));
   route('GET', '/api/chat/:shopId', { auth: true }, async ({ user, params, query }) => ({ messages: await core.thread(user, +params.shopId, query.buyerId ? +query.buyerId : undefined) }));
   route('POST', '/api/chat/:shopId', { auth: true }, ({ user, params, body }) => core.sendMessage(user, { ...body, shopId: +params.shopId }));
+  route('POST', '/api/shops/:shopId/follow', { auth: true }, ({ user, params }) => core.followShop(user, +params.shopId));
+  route('DELETE', '/api/shops/:shopId/follow', { auth: true }, ({ user, params }) => core.unfollowShop(user, +params.shopId));
+  route('GET', '/api/shops/:shopId/followers', { auth: true }, async ({ user, params }) => ({ followers: await core.shopFollowers(user, +params.shopId) }));
   route('POST', '/api/reports', { auth: true }, ({ user, body }) => core.report(user, body));
 
   // --- Admin

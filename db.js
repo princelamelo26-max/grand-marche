@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id INTEGER NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(shop_id, buyer_id);
+CREATE TABLE IF NOT EXISTS shop_followers (shop_id INTEGER NOT NULL REFERENCES shops(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, PRIMARY KEY(shop_id,user_id));
+CREATE INDEX IF NOT EXISTS idx_shop_followers_shop ON shop_followers(shop_id);
 CREATE TABLE IF NOT EXISTS password_resets (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id),
   code TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,

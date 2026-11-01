@@ -133,7 +133,7 @@ function createCore(db, provider, cfg, log = console) {
     const prods = await all('SELECT * FROM products WHERE active=1 ORDER BY (boosted_until > ?) DESC, created_at DESC', t);
     const by = new Map();
     for (const p of prods) { if (!by.has(p.shop_id)) by.set(p.shop_id, []); by.get(p.shop_id).push(productView(p)); }
-    return shops.map((s) => ({ ...shopView(s), products: by.get(s.id) || [] }));
+    return Promise.all(shops.map(async (s) => ({ ...shopView(s), subscriberCount: (await get('SELECT COUNT(*) n FROM shop_followers WHERE shop_id=?', s.id)).n, products: by.get(s.id) || [] })));
   }
 
   /* ---------- Revenus plateforme ---------- */
@@ -370,6 +370,26 @@ function createCore(db, provider, cfg, log = console) {
     await run('UPDATE messages SET read=1 WHERE shop_id=? AND buyer_id=? AND sender_id<>?', shop.id, bid, user.id);
     return all('SELECT id, sender_id AS senderId, body, created_at AS createdAt FROM messages WHERE shop_id=? AND buyer_id=? ORDER BY id LIMIT 500', shop.id, bid);
   }
+  async function followShop(user, shopId) {
+    const shop = await get('SELECT id, owner_id FROM shops WHERE id=?', posInt(shopId, 'Boutique'));
+    if (!shop) throw new HttpError(404, 'Boutique introuvable.');
+    if (shop.owner_id === user.id) throw bad('Vous ne pouvez pas suivre votre propre boutique.');
+    await run('INSERT OR IGNORE INTO shop_followers(shop_id,user_id,created_at) VALUES(?,?,?)', shop.id, user.id, now());
+    const count = await get('SELECT COUNT(*) n FROM shop_followers WHERE shop_id=?', shop.id);
+    return { following: true, subscriberCount: count.n };
+  }
+  async function unfollowShop(user, shopId) {
+    const id = posInt(shopId, 'Boutique');
+    await run('DELETE FROM shop_followers WHERE shop_id=? AND user_id=?', id, user.id);
+    const count = await get('SELECT COUNT(*) n FROM shop_followers WHERE shop_id=?', id);
+    return { following: false, subscriberCount: count.n };
+  }
+  async function shopFollowers(user, shopId) {
+    const shop = await get('SELECT id FROM shops WHERE id=? AND owner_id=?', posInt(shopId, 'Boutique'), user.id);
+    if (!shop) throw new HttpError(403, 'Accès réservé au propriétaire de la boutique.');
+    return all(`SELECT u.name, u.phone, f.created_at AS createdAt FROM shop_followers f JOIN users u ON u.id=f.user_id WHERE f.shop_id=? ORDER BY f.created_at DESC`, shop.id);
+  }
+
   async function report(user, d) {
     await run('INSERT INTO reports(reporter_id,shop_id,order_id,type,details,created_at) VALUES(?,?,?,?,?,?)', user.id, d.shopId ? +d.shopId : null, d.orderId ? String(d.orderId).slice(0, 30) : null, str(d.type, 2, 40, 'Type'), optStr(d.details, 500), now());
     return { ok: true };
@@ -432,7 +452,7 @@ function createCore(db, provider, cfg, log = console) {
   }
 
   return { shopView, productView, orderView, shopOf, createShop, updateShop, createProduct, updateProduct, deleteProduct, catalog,
-    startPayment, settlePayment, settlePayout, withdraw, createOrder, orderAction, listOrders, reviewOrder, sendMessage, threads, thread, report,
+    startPayment, settlePayment, settlePayout, withdraw, createOrder, orderAction, listOrders, reviewOrder, sendMessage, threads, thread, followShop, unfollowShop, shopFollowers, report,
     poll, housekeeping, adminStats, dispatchQueued, kick, CATEGORIES };
 }
 module.exports = { createCore };
